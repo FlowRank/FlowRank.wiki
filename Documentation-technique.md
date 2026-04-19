@@ -4,7 +4,7 @@ Cette page décrit l’architecture et l’exécution **en local** avec Docker d
 
 ## Variables d’environnement
 
-1. Copier le fichier d’exemple à la racine du dépôt applicatif :  
+1. Copier le fichier d’exemple à la racine du dépôt applicatif :
    `.env.example` → `.env`
 
 Le fichier `.env.example` sert de **modèle versionné** : il documente les clés attendues sans exposer de secrets. Le fichier `.env` est **ignoré par Git** (secrets et réglages machine) et est consommé par Docker Compose via `env_file`.
@@ -15,25 +15,6 @@ Contenu actuel documenté dans l’exemple :
 - **Front (Vite)** : `VITE_DEV_PROXY_TARGET` — URL du backend pour le proxy de dev. Avec `compose.dev.yaml`, la valeur attendue est typiquement `http://backend:5000` (nom de service Docker). Sans Docker, viser le port exposé du backend (ex. `http://127.0.0.1:5002`).
 
 En production (`compose.prod.yaml`), le front statique est servi par **nginx** qui proxifie `/api/` vers `http://backend:5000/` ; la variable `VITE_DEV_PROXY_TARGET` ne concerne que le mode développement Vite.
-
----
-
-## Architecture
-
-Le dépôt FlowRank est organisé en **trois briques** orchestrées par Docker Compose :
-
-| Composant | Technologie | Rôle |
-|-----------|---------------|------|
-| **frontend** | React 19, TypeScript, Vite 7, Tailwind 4 | UI ; en dev serveur Vite (HMR), en prod build statique + nginx |
-| **backend** | Python 3.12, FastAPI, uvicorn (prod) | API HTTP (port **5000** dans le conteneur) |
-| **postgres** | PostgreSQL **17** (image Alpine) | Base de données ; données persistantes dans un volume Docker nommé `database` |
-
-Routage API côté front :
-
-- En **développement**, Vite proxy les requêtes préfixées par `/api` vers `VITE_DEV_PROXY_TARGET` (voir `front/vite.config.ts`).
-- En **production**, `front/nginx.conf` envoie `/api/` vers le service `backend:5000`.
-
-À ce stade du dépôt analysé, l’application FastAPI expose une route racine de démonstration ; **aucune connexion applicative à PostgreSQL** n’apparaît encore dans le code backend — le service base est prêt dans Compose pour l’évolution du projet.
 
 ---
 
@@ -48,7 +29,7 @@ docker compose -f compose.dev.yaml up -d --build
 ```
 
 - Front : **http://localhost:5173**
-- Backend en local : **http://localhost:5002** (mappage `5002:5000` vers le port d’écoute interne du conteneur)
+- Backend en local : **http://localhost:5002** (mappage `5002:5000` vers le port d’écoute interne du conteneur) aussi disponnible sur `http://localhost:5173/api`
 
 ### Mode production (images « prod » en local)
 
@@ -59,7 +40,7 @@ docker compose -f compose.prod.yaml up -d --build
 ```
 
 - Front en local : **http://localhost** (port **80**)
-- Backend : **http://localhost:5001** (mappage `5001:5000`)
+- Backend : **http://localhost:5001** (mappage `5001:5000`) aussi disponnible sur `http://localhost:5173/api`
 
 Garde un fichier `.env` à la racine (comme en dev), notamment pour Postgres (`POSTGRES_*`).
 
@@ -69,8 +50,31 @@ Garde un fichier `.env` à la racine (comme en dev), notamment pour Postgres (`P
 
 Pour mettre en place un environement de développement propre, vous pouvez suivre les étapes suivantes :
 
-TODO: Ajouter les étapes pour mettre en place un environement de développement propre.
-**EN COURS DE RÉDACTION**
+Clonez le dépôt sur votre machine.
+`git clone https://github.com/FlowRank/FlowRank.git`
+
+Placez vous dans le dossier du dépôt.
+`cd FlowRank`
+
+Rendez vous dans le dossier du front.
+`cd front`
+
+Installez les dépendances du front.
+`pnpm install`
+
+Rendez vous dans le dossier du backend.
+`cd ../back`
+
+Installez les dépendances du backend.
+`uv sync`
+
+Installer les extensions VSCode pour le front et le backend.
+
+Lancer le projet en mode développement.
+`docker compose -f compose.dev.yaml up -d --build`
+
+Lancer le projet en mode production si nécessaire.
+`docker compose -f compose.prod.yaml up -d --build`
 
 ## Fichiers Compose
 
@@ -83,7 +87,7 @@ TODO: Ajouter les étapes pour mettre en place un environement de développement
 
 - Cible Docker **development** pour le front et le back.
 - **Volumes** :
-  - Front : montage `./front:/front` **et** volume anonyme sur `/front/node_modules/`. Cela évite d’écraser les `node_modules` installés dans l’image par ceux du Mac/Windows (souvent incompatibles binaires natifs) tout en gardant le code source synchronisé pour le HMR.
+  - Front : montage `./front:/front` et volume anonyme sur `/front/node_modules/`.
   - Back : `./back:/back` pour le code à chaud.
 - `env_file: .env` sur **frontend**, **backend** et **postgres**.
 - Ports : `5173` (Vite), `5002` → `5000` (API).
@@ -116,19 +120,17 @@ pnpm add -D <paquet>
 
 Puis reconstruire l’image avec la commande `docker compose -f compose.<env>.yaml build frontend` (dev ou prod).
 
-### Détail import sur le volume `node_modules`
+### Détail important sur le volume `node_modules`
 
 Le volume `node_modules` qui est monté sur le conteneur frontend dans le fichier `compose.dev.yaml` peut sembler étrange puisque il est englobé dans le montage `./front:/front`. Son role est d'isoler les `node_modules` du conteneur et de l'host pour éviter les conflits de version entre les `node_modules` du conteneur et de l'host qui peuvent différer.
 
-### Différences dev / prod dans `front/Dockerfile`
-
-| Étape | Développement (`target: development`) | Production (`target: production`) |
-|--------|----------------------------------------|-----------------------------------|
-| Base | Node 20 Alpine, installation deps avec `pnpm install --frozen-lockfile`, sources copiées | Même base puis **build** `pnpm run build` |
-| Commande | `pnpm dev --host 0.0.0.0` (serveur Vite) | Image **nginx** ; copie de `dist/` + `nginx.conf` |
-| Rôle | HMR, proxy Vite vers l’API | Fichiers statiques + reverse proxy `/api/` vers le backend |
+### Détail sur le routing et l'accès à l'API
 
 A noter que le routing est géré par le frontend. En dev, Vite proxy les requêtes préfixées par `/api` vers `VITE_DEV_PROXY_TARGET` (voir `front/vite.config.ts`). En prod, `front/nginx.conf` envoie `/api/` vers le service `backend:5000`.
+
+### Différences dev / prod dans `front/Dockerfile`
+
+En dev, le frontend est lancé avec la commande `pnpm dev --host 0.0.0.0` qui est un serveur de développement qui permet de reload le code en direct sans avoir a reconstruire l'image à chaque fois. En prod, le frontend est lancé avec la commande `pnpm build` qui est une commande qui construit le frontend et qui est utilisé pour le déploiement.
 
 ---
 
@@ -157,12 +159,7 @@ Reconstruire l'image avec la commande `docker compose -f compose.<env>.yaml buil
 
 ### Différences dev / prod dans `back/Dockerfile`
 
-| | **development** | **production** |
-|---|-----------------|------------------|
-| Dépendances | Sync **avec** le groupe `dev` | Étape intermédiaire `production-deps` : sync **avec** `prod`, **sans** `dev` |
-| Image finale | Basée sur l’image uv Python Alpine | Image **`python:3.12-alpine`** ; copie de `/usr/local/` depuis `production-deps` |
-| Commande | `fastapi dev app/app.py --host 0.0.0.0 --port 5000` | `uvicorn app.app:app --host 0.0.0.0 --port 5000` |
-| `APP_ENV` | `dev` | `prod` |
+En dev, le backend est lancé avec la commande `fastapi dev app/app.py --host 0.0.0.0 --port 5000` qui est un serveur de développement qui permet de reload le code en direct sans avoir a reconstruire l'image à chaque fois. En prod, le backend est lancé avec la commande `uvicorn app.app:app --host 0.0.0.0 --port 5000` qui est un serveur de production qui est plus performant et qui est utilisé pour le déploiement.
 
 ---
 
